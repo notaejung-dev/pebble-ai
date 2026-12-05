@@ -1,0 +1,62 @@
+{
+  "name": "pebble-ai",
+  "author": "TAEJUNG NOH",
+  "version": "1.0.0",
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "AI",
+    "uuid": "3add40ea-a923-4afe-8d67-7ceb4186096c",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "capabilities": [
+      "location"
+    ],
+    "messageKeys": [
+      "CMD",
+      "REQID",
+      "AI",
+      "TEXT",
+      "NEWCONV",
+      "STATUS",
+      "IDX",
+      "TOTAL",
+      "CHUNK",
+      "ERRMSG",
+      "COUNT",
+      "ISNEW"
+    ],
+    "resources": {
+      "media": [
+        {
+          "name": "MENU_ICON",
+          "type": "bitmap",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
+    },
+    "manifestVersion": 2,
+    "usesPermissions": [
+      "WatchMicrophone",
+      "Location",
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "YOUR-PC.YOUR-TAILNET.ts.net"
+          ]
+        }
+      }
+    ]
+  }
+}
