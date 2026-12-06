@@ -104,6 +104,8 @@ async function once(kind, id, work) {
 async function questionText(body) {
   if (body.audio_wav_b64) {
     const wav = Buffer.from(String(body.audio_wav_b64), 'base64');
+    // 마지막으로 받은 녹음을 PC에 남겨 둠 (인식이 안 될 때 원인 확인용, 매번 덮어씀)
+    try { fs.writeFileSync(path.join(DATA_DIR, 'last-audio.wav'), wav); } catch (e) { /* 무시 */ }
     if (wav.length < 1000) throw new UserError('녹음이 너무 짧습니다');
     return { text: await soniox.transcribe(cfg, wav), voice: true };
   }

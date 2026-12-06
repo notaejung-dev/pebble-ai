@@ -38,7 +38,12 @@ async function transcribe(cfg, wavBuffer) {
     let text = (out && out.text) || '';
     if (!text && out && Array.isArray(out.tokens)) text = out.tokens.map(t => t.text).join('');
     text = text.trim();
-    if (!text) throw new UserError('말을 알아듣지 못했습니다');
+    if (!text) {
+      // 원인 확인용: Soniox가 돌려준 내용의 형태만 기록 (글자 내용은 없음)
+      log('Soniox 결과가 비어 있음. 받은 항목:', JSON.stringify(Object.keys(out || {})),
+          'tokens 수:', Array.isArray(out && out.tokens) ? out.tokens.length : '없음');
+      throw new UserError('말을 알아듣지 못했습니다');
+    }
     return text;
   } finally {
     // 5. Soniox 서버에 남은 녹음·결과 지우기 (실패해도 무시)
