@@ -35,6 +35,16 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
     Where-Object { ([string]$_.CommandLine).Contains('relay_server.py') } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Say "[OK] 실행 중이던 Python 서버 종료 (PID $($_.ProcessId))" Green }
 Stop-PebbleServer   # 이 서버를 다시 설치하는 경우 기존 것 끄기
+# 그래도 8787번 포트를 잡고 있는 프로그램이 있으면 알려 주고, 파이썬이면 끔
+Start-Sleep -Seconds 1
+Get-NetTCPConnection -LocalPort 8787 -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
+    $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue
+    if ($p -and $p.ProcessName -match '^pythonw?$') {
+        Stop-Process -Id $p.Id -Force; Say "[OK] 8787번 포트를 쓰던 $($p.ProcessName) 종료 (PID $($p.Id))" Green
+    } elseif ($p) {
+        Say "[주의] 8787번 포트를 $($p.ProcessName)(PID $($p.Id))이 쓰고 있습니다 — 서버가 못 켜질 수 있습니다" Yellow
+    }
+}
 if (Test-Path $Relay) { Say "  ($Relay 폴더는 지우지 않았습니다)" }
 
 Say "`n=== 3. 설정 파일 (config.json) ===" White
