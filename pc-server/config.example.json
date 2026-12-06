@@ -1,0 +1,25 @@
+{
+  "_설명": "이 파일을 config.json으로 복사해서 값을 채운다. config.json은 GitHub에 올리지 않는다.",
+
+  "port": 8787,
+  "token": "폰 config.js의 TOKEN과 같은 긴 비밀번호",
+
+  "soniox_api_key": "",
+  "soniox_model": "stt-async-v6",
+  "soniox_terms": ["경북사무기", "알엠인포", "구미", "금오공대"],
+
+  "gemini_api_key": "",
+  "gemini_model": "gemini-3.5-flash",
+
+  "claude_cmd": "claude",
+  "agy_cmd": "agy",
+
+  "log_dir": "C:\\Users\\사용자이름\\내 드라이브\\Pebble AI 기록",
+
+  "reverse_geocode": true,
+
+  "google_client_id": "",
+  "google_client_secret": "",
+  "calendar_id": "primary",
+  "event_minutes": 60
+}
