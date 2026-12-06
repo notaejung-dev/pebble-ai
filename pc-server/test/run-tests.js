@@ -1,4 +1,4 @@
-// 서버 점검: 가짜 Soniox·제미나이·구글 캘린더·주소 서비스와 가짜 claude/agy 프로그램을 띄워 놓고
+// 서버 점검: 가짜 Soniox·제미나이·구글 캘린더·주소 서비스와 가짜 claude 프로그램을 띄워 놓고
 // 실제 서버를 실행해 시계 앱이 보내는 요청을 그대로 보내 본다. (실행: node test/run-tests.js)
 'use strict';
 const http = require('http');
@@ -19,7 +19,7 @@ const fake = http.createServer((req, res) => {
   req.on('data', d => { body += d; });
   req.on('end', () => {
     const u = req.url;
-    calls.push({ m: req.method, u, body: body.slice(0, 2000) });
+    calls.push({ m: req.method, u, h: req.headers, body: body.slice(0, 20000) });
     const json = (o, s = 200) => { res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
     // Soniox
     if (u === '/v1/files' && req.method === 'POST') return json({ id: 'file1' }, 201);
@@ -46,6 +46,7 @@ const fake = http.createServer((req, res) => {
           : { title: '금오공대 산학관 503호 방문', date: '2026-12-07', time: '14:00', location: '금오공대 산학관 503호', duration_minutes: null };
         return json({ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(out) }] } }] });
       }
+      if (first.includes('한도초과')) return json({ error: { message: 'You exceeded your current quota, please check your plan and billing details.' } }, 429);
       const turns = b.contents.length;
       return json({ candidates: [{ content: { role: 'model', parts: [{ text: `제미나이 답 (대화 ${turns}번째 메시지)` }] } }] });
     }
@@ -74,7 +75,7 @@ const fake = http.createServer((req, res) => {
   });
 });
 
-// ---- 가짜 claude / agy 프로그램 ----
+// ---- 가짜 claude 프로그램 ----
 const fakeClaude = path.join(TMP, 'fake-claude.js');
 fs.writeFileSync(fakeClaude, `
 let input=''; process.stdin.on('data',d=>input+=d); process.stdin.on('end',()=>{
@@ -83,8 +84,6 @@ let input=''; process.stdin.on('data',d=>input+=d); process.stdin.on('end',()=>{
   const sid = r>=0 ? a[r+1] : 'sess-'+model+'-1';
   console.log(JSON.stringify({type:'result', is_error:false, result:'클로드('+model+') 답: '+input.split('[질문]\\n')[1], session_id:sid}));
 });`);
-const fakeAgy = path.join(TMP, 'fake-agy.js');
-fs.writeFileSync(fakeAgy, `const p=process.argv[process.argv.indexOf('-p')+1]; console.log('Hydrogen 답 / 이전 대화 있음: '+/\\[이전 대화\\]/.test(p));`);
 // 운영체제에 맞는 실행 파일 만들기
 function wrapper(name, js) {
   if (process.platform === 'win32') { const f = path.join(TMP, name + '.cmd'); fs.writeFileSync(f, `@node "${js}" %*`); return f; }
@@ -95,7 +94,7 @@ const PORT = 18787, FAKE = 18788;
 const LOGDIR = path.join(TMP, 'logs');
 const cfg = {
   port: PORT, token: 'test-token-123456', soniox_api_key: 'k', soniox_base: `http://127.0.0.1:${FAKE}`,
-  gemini_api_key: 'g', gemini_base: `http://127.0.0.1:${FAKE}`, claude_cmd: wrapper('claude', fakeClaude), agy_cmd: wrapper('agy', fakeAgy),
+  gemini_api_key: 'g', gemini_base: `http://127.0.0.1:${FAKE}`, claude_cmd: wrapper('claude', fakeClaude),
   log_dir: LOGDIR, geocode_base: `http://127.0.0.1:${FAKE}`, google_client_id: 'c', google_client_secret: 's',
   google_oauth_base: `http://127.0.0.1:${FAKE}/oauth`, calendar_base: `http://127.0.0.1:${FAKE}/cal`, calendar_id: 'primary'
 };
@@ -209,15 +208,23 @@ async function main() {
     const req = calls.filter(c => c.u.includes('gemini-3.5-flash:generateContent')).pop();
     assert.ok(req.body.includes('google_search'));
   });
-  await t('제미나이 4 Hydrogen: agy 호출, 이어서 말하면 이전 대화 포함', async () => {
+  await t('제미나이 4 Hydrogen: 같은 키로 Gemini API(gemini-4-hydrogen) 호출, 이어서 말하기', async () => {
     const r1 = await api('POST', '/ask', { id: 'ask00006', ai: 'gemini', model: 'gemini-4-hydrogen', text: '하이드로젠 질문' });
     const r2 = await api('POST', '/ask', { id: 'ask00007', ai: 'gemini', model: 'gemini-4-hydrogen', text: '이어서', session: r1.data.session });
-    assert.ok(r1.data.answer.includes('이전 대화 있음: false'));
-    assert.ok(r2.data.answer.includes('이전 대화 있음: true'));
+    assert.ok(r1.data.answer.includes('1번째') && r2.data.answer.includes('3번째'), r2.data.answer);
+    const req = calls.filter(c => c.u.includes(':generateContent') && c.body.includes('하이드로젠 질문')).pop();
+    assert.ok(req.u.includes('/models/gemini-4-hydrogen:generateContent'), req.u);
+    assert.ok(req.h['x-goog-api-key'] === 'g');
+  });
+  await t('제미나이 한도 초과(429) → 알아보기 쉬운 문구', async () => {
+    const r = await api('POST', '/ask', { id: 'ask00011', ai: 'gemini', model: 'gemini-3.5-flash', text: '한도초과 시험' });
+    assert.strictEqual(r.status, 422);
+    assert.ok(r.data.error.startsWith('제미나이 사용 한도 초과'), r.data.error);
   });
   await t('대화 기록 파일: 날짜·AI별, 모델·좌표 포함', async () => {
     const files = fs.readdirSync(LOGDIR).sort();
-    assert.ok(files.includes('2026-12-06 클로드.md') && files.includes('2026-12-06 제미나이.md'), files.join(','));
+    // 날짜를 정해 보낸 질문은 그 날짜 파일, 날짜 없이 보낸 질문은 오늘(KST) 파일에 들어감
+    assert.ok(files.includes('2026-12-06 클로드.md') && files.some(f => /^\d{4}-\d{2}-\d{2} 제미나이\.md$/.test(f)), files.join(','));
     const txt = fs.readFileSync(path.join(LOGDIR, '2026-12-06 클로드.md'), 'utf8');
     assert.ok(txt.includes('Sonnet 5.5') && txt.includes('36.119500, 128.344600') && txt.includes('음성(Soniox)'));
   });

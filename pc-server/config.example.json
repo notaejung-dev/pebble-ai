@@ -11,15 +11,13 @@
 
   "gemini_api_key": "",
   "gemini_model": "gemini-3.5-flash",
+  "hydrogen_model": "gemini-4-hydrogen",
 
   "naver_client_id": "",
   "naver_client_secret": "",
   "google_maps_api_key": "",
 
   "claude_cmd": "claude",
-  "agy_cmd": "agy",
-  "agy_extra_args": [],
-  "agy_bridge_python": "",
 
   "log_dir": "",
 

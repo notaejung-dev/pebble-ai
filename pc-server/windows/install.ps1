@@ -1,6 +1,6 @@
 ﻿# Pebble AI 서버 설치 ("설치.bat"을 더블클릭하면 실행됨). 여러 번 실행해도 안전함.
 #  1) Node.js 확인   2) 예전 Python 중계 서버 끄기(폴더는 그대로 둠)   3) config.json 만들기·키 가져오기
-#  4) 자체 점검      5) claude·agy·Tailscale 확인   6) 자동 시작 등록 + 켜기   7) 폰 접속 주소   8) 시계 앱 파일
+#  4) 자체 점검      5) claude·Tailscale 확인   6) 자동 시작 등록 + 켜기   7) 폰 접속 주소   8) 시계 앱 파일
 # 진행 내용은 install_log.txt에 남는다 (Claude가 이 파일을 읽어 결과를 확인할 수 있음)
 . (Join-Path $PSScriptRoot 'common.ps1')
 Set-Location $Server
@@ -55,7 +55,7 @@ Say "`n=== 4. 자체 점검 (가짜 서비스로 서버 기능 확인) ===" Whit
 & $node test\run-tests.js | Out-Host
 if ($LASTEXITCODE -ne 0) { Say "[실패] 자체 점검 — 위 내용을 Claude에게 알려 주세요" Red; $ok = $false } else { Say "[OK] 자체 점검 통과" Green }
 
-Say "`n=== 5. 클로드·Hydrogen·Tailscale 프로그램 ===" White
+Say "`n=== 5. 클로드·Tailscale 프로그램 ===" White
 # 클로드 (Claude Code, Pro 구독 로그인)
 $claude = Find-Exe 'claude' @("$env:USERPROFILE\.local\bin\claude.exe")
 if (-not $claude -and (Ask '클로드 답에 필요한 Claude Code가 없습니다. 설치할까요?')) {
@@ -74,20 +74,6 @@ if ($claude) {
         }
     }
 } else { Say "[없음] Claude Code — 클로드 답이 안 됩니다" Yellow }
-
-# 제미나이 4 Hydrogen (Antigravity CLI, AI Plus 구독 로그인)
-$agyPaths = @("$env:LOCALAPPDATA\agy\bin\agy.exe", "$env:LOCALAPPDATA\Programs\Antigravity\bin\agy.exe")
-$agy = Find-Exe 'agy' $agyPaths
-if (-not $agy -and (Ask 'Hydrogen 답에 필요한 Antigravity CLI(agy)가 없습니다. 설치할까요?')) {
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://antigravity.google/cli/install.ps1 | iex"
-    Update-PathEnv; $agy = Find-Exe 'agy' $agyPaths
-    if ($agy) {
-        Say "agy 첫 실행 창을 엽니다. 구글(AI Plus) 계정으로 로그인한 뒤 창을 닫아 주세요." Yellow
-        Start-Process -FilePath $agy -Wait
-    }
-}
-if ($agy) { Say "[OK] agy ($agy) — 로그인 여부는 Hydrogen에 처음 물어볼 때 확인됩니다" Green }
-else { Say "[없음] agy — 제미나이 4 Hydrogen만 안 되고 나머지는 됩니다" Yellow }
 
 # Tailscale (폰 → PC 연결)
 $tsPaths = @("$env:ProgramFiles\Tailscale\tailscale.exe")

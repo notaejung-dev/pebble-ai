@@ -37,23 +37,11 @@ function findDrive() {
   return cands.find(p => { try { return fs.statSync(p).isDirectory(); } catch (e) { return false; } }) || null;
 }
 
-// agy-headless-bridge가 설치된 Python 찾기 (다른 세션 설치 때 Python 3.13에 깔림)
-function findBridgePython() {
-  const base = path.join(process.env.LOCALAPPDATA || path.join(home(), 'AppData', 'Local'), 'Programs', 'Python');
-  let dirs = [];
-  try { dirs = fs.readdirSync(base).filter(n => /^Python3\d+$/.test(n)).sort().reverse(); } catch (e) { return ''; }
-  for (const d of dirs) {
-    const py = path.join(base, d, 'python.exe');
-    if (fs.existsSync(py) && fs.existsSync(path.join(base, d, 'Lib', 'site-packages', 'agy_headless_bridge'))) return py;
-  }
-  return '';
-}
-
 // 다른 세션 Python 서버 설정(대문자 이름) → 이 서버 설정(소문자 이름)
 const KEY_MAP = {
   TOKEN: 'token', SONIOX_API_KEY: 'soniox_api_key', SONIOX_TERMS: 'soniox_terms', GEMINI_API_KEY: 'gemini_api_key',
   NAVER_CLIENT_ID: 'naver_client_id', NAVER_CLIENT_SECRET: 'naver_client_secret',
-  GOOGLE_MAPS_API_KEY: 'google_maps_api_key', AGY_EXTRA_ARGS: 'agy_extra_args', CALENDAR_ID: 'calendar_id',
+  GOOGLE_MAPS_API_KEY: 'google_maps_api_key', CALENDAR_ID: 'calendar_id',
   EVENT_MINUTES: 'event_minutes', LOG_DIR: 'log_dir'
 };
 
@@ -106,12 +94,6 @@ function setup(configFile, relayDir) {
     const drive = findDrive();
     cfg.log_dir = drive ? path.join(drive, 'Pebble AI 기록') : path.join(DATA_DIR, 'logs');
     report.push(drive ? `대화 기록 폴더: ${cfg.log_dir}` : `구글 드라이브 폴더를 못 찾아 기록은 ${cfg.log_dir}에 저장`);
-  }
-
-  // 4) agy 예비 실행용 Python
-  if (!cfg.agy_bridge_python) {
-    const py = findBridgePython();
-    if (py) { cfg.agy_bridge_python = py; report.push('agy 예비 실행(agy-headless-bridge) Python 찾음'); }
   }
 
   writeJson(configFile, cfg);

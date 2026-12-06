@@ -45,7 +45,7 @@ async function parse(cfg, text, saidAt) {
   const data = await geminiQuick(cfg, {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', responseSchema: schema }
-  }).catch(e => { throw new UserError('일정 분석 실패: ' + (e.name === 'AbortError' ? '제미나이 응답이 너무 늦습니다' : e.message.slice(0, 60))); });
+  }).catch(e => { throw new UserError('일정 분석 실패: ' + (e.name === 'AbortError' ? '제미나이 응답이 너무 늦습니다' : e.status === 429 ? '제미나이 사용 한도 초과' : e.message.slice(0, 60))); });
   const parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content.parts) || [];
   let out = null;
   try { out = JSON.parse(parts.filter(p => p.text && !p.thought).map(p => p.text).join('')); } catch (e) {}

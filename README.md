@@ -10,7 +10,7 @@ Pebble Time 2(emery)에서 클로드·제미나이에게 음성으로 묻고 답
 | 클로드 → Sonnet 5.5 (기본) | sonnet-5.5 | `claude -p` |
 | 클로드 → Opus 5.5 | opus-5.5 | `claude -p` |
 | 제미나이 → 3.5 Flash (기본) | gemini-3.5-flash | 제미나이 API |
-| 제미나이 → 4 Hydrogen | gemini-4-hydrogen | Antigravity CLI `agy -p` |
+| 제미나이 → 4 Hydrogen | gemini-4-hydrogen | Gemini API (3.5 Flash와 같은 키) |
 
 ## 폴더
 - `src/c/main.c` — 시계 앱: AI 목록, 모델 선택, 듣는 중, 생각 중, 답변(스크롤), 안내·오류 화면

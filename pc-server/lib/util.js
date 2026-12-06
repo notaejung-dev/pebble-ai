@@ -88,9 +88,6 @@ function findExe(name) {
   const dirs = (process.env.PATH || '').split(win ? ';' : ':').filter(Boolean).concat([
     path.join(home, '.local', 'bin'),                       // claude 공식 설치 위치
     path.join(roaming, 'npm'),                              // npm으로 설치한 명령
-    path.join(local, 'agy', 'bin'),                         // agy 공식 설치 위치
-    path.join(local, 'Programs', 'Antigravity', 'bin'),     // agy 설치 후보
-    path.join(home, '.antigravity', 'bin'),
     path.join(local, 'Programs', 'Python', 'Python313', 'Scripts')
   ]);
   for (const d of dirs) {
