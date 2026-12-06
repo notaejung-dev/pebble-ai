@@ -2,7 +2,7 @@
 //   한국 안 = 네이버 지역 검색, 외국 = 구글 Places 로 실제 가게 목록을 찾아 AI에게 함께 넘긴다.
 // (다른 세션의 Python 중계 서버에 있던 기능을 옮겨 옴)
 'use strict';
-const { httpJson, log } = require('./util');
+const { httpJson, geminiQuick, log } = require('./util');
 
 // 좌표가 한국 안인지 (대략적인 네모 범위)
 function inKorea(lat, lon) {
@@ -84,19 +84,13 @@ async function googlePlaces(cfg, query, lat, lon) {
 
 // 제미나이에게 "주변 장소를 찾아야 하는 질문인지, 검색어는 뭔지" 물어봄
 async function judge(cfg, question) {
-  const url = (cfg.gemini_base || 'https://generativelanguage.googleapis.com') +
-    `/v1beta/models/${cfg.gemini_model || 'gemini-3.5-flash'}:generateContent`;
-  const d = await httpJson(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.gemini_api_key },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text:
-        '다음 질문이 사용자 주변의 가게·식당·카페·시설 같은 장소를 찾아야 답할 수 있는지 판단해. ' +
-        '그렇다면 지도 검색어(예: 맛집, 카페, 약국, 주유소)를 짧게 뽑아.\n장소판단질문: ' + question }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: {
-        type: 'OBJECT', properties: { search: { type: 'BOOLEAN' }, query: { type: 'STRING' } }, required: ['search', 'query'] } }
-    })
-  }, 20000);
+  const d = await geminiQuick(cfg, {
+    contents: [{ role: 'user', parts: [{ text:
+      '다음 질문이 사용자 주변의 가게·식당·카페·시설 같은 장소를 찾아야 답할 수 있는지 판단해. ' +
+      '그렇다면 지도 검색어(예: 맛집, 카페, 약국, 주유소)를 짧게 뽑아.\n장소판단질문: ' + question }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: {
+      type: 'OBJECT', properties: { search: { type: 'BOOLEAN' }, query: { type: 'STRING' } }, required: ['search', 'query'] } }
+  }, 30000);   // 장소 판단은 덤이라 30초까지만 기다림 (넘으면 장소 검색 없이 답)
   const text = ((((d || {}).candidates || [])[0] || {}).content || {}).parts?.map(p => p.text || '').join('') || '{}';
   return JSON.parse(text);
 }

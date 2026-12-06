@@ -1,7 +1,7 @@
 // "할 일" 앱 기능: 말한 내용을 일정으로 나누고(제미나이) → 구글 캘린더 등록 → PC에 목록 저장
 'use strict';
 const path = require('path');
-const { DATA_DIR, readJson, writeJson, safeId, kst, httpJson, UserError, log } = require('./util');
+const { DATA_DIR, readJson, writeJson, safeId, kst, geminiQuick, UserError, log } = require('./util');
 const calendar = require('./calendar');
 
 const FILE = path.join(DATA_DIR, 'todos.json');
@@ -30,8 +30,6 @@ async function parse(cfg, text, saidAt) {
     '',
     '말한 내용: ' + text
   ].join('\n');
-  const url = (cfg.gemini_base || 'https://generativelanguage.googleapis.com') +
-    `/v1beta/models/${cfg.gemini_model || 'gemini-3.5-flash'}:generateContent`;
   const schema = {
     type: 'OBJECT',
     properties: {
@@ -43,14 +41,11 @@ async function parse(cfg, text, saidAt) {
     },
     required: ['title']
   };
-  const data = await httpJson(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.gemini_api_key },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: schema }
-    })
-  }, 30000).catch(e => { throw new UserError('일정 분석 실패: ' + e.message.slice(0, 60)); });
+  // 생각을 적게 해서 빨리 답하게 하고, 최대 90초 기다림 (30초로는 가끔 모자랐음)
+  const data = await geminiQuick(cfg, {
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: schema }
+  }).catch(e => { throw new UserError('일정 분석 실패: ' + (e.name === 'AbortError' ? '제미나이 응답이 너무 늦습니다' : e.message.slice(0, 60))); });
   const parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content.parts) || [];
   let out = null;
   try { out = JSON.parse(parts.filter(p => p.text && !p.thought).map(p => p.text).join('')); } catch (e) {}

@@ -59,6 +59,22 @@ async function httpJson(url, opts = {}, timeoutMs = 60000) {
   }
 }
 
+// 제미나이에 짧은 판단(JSON)을 물을 때: 생각(thinking)을 적게 해서 빨리 답하게 함.
+// 그 모델이 이 설정을 받지 않으면(400 오류) 설정 없이 한 번 더 보냄
+async function geminiQuick(cfg, body, timeoutMs = 90000) {
+  const url = (cfg.gemini_base || 'https://generativelanguage.googleapis.com') +
+    `/v1beta/models/${cfg.gemini_model || 'gemini-3.5-flash'}:generateContent`;
+  const call = b => httpJson(url, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.gemini_api_key }, body: JSON.stringify(b) }, timeoutMs);
+  const fast = { ...body, generationConfig: { ...(body.generationConfig || {}), thinkingConfig: { thinkingLevel: 'low' } } };
+  try {
+    return await call(fast);
+  } catch (e) {
+    if (e.status === 400 && /think/i.test(e.message)) { log('제미나이가 thinkingLevel 설정을 받지 않아 설정 없이 다시 보냄'); return call(body); }
+    throw e;
+  }
+}
+
 // 프로그램 위치 찾기: PATH → 윈도우에서 흔히 설치되는 폴더 (설치 직후 PATH가 아직 안 바뀐 경우 대비)
 // 이미 경로가 들어 있으면(C:\...\claude.exe) 그대로 씀. 못 찾으면 이름 그대로 돌려줌
 function findExe(name) {
@@ -93,4 +109,4 @@ function log(...args) {
   console.log(`[${kst().date} ${kst().sec}]`, ...args);
 }
 
-module.exports = { DATA_DIR, readJson, writeJson, safeId, newId, kst, httpJson, findExe, UserError, log };
+module.exports = { DATA_DIR, readJson, writeJson, safeId, newId, kst, httpJson, geminiQuick, findExe, UserError, log };

@@ -36,6 +36,9 @@ const fake = http.createServer((req, res) => {
         const out = /맛집/.test(q) ? { search: true, query: '맛집' } : { search: false, query: '' };
         return json({ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(out) }] } }] });
       }
+      // 생각 줄이기 설정을 거부하는 모델 흉내 → 서버가 설정 없이 다시 보내야 함
+      if (b.generationConfig && b.generationConfig.thinkingConfig && first.includes('생각거부'))
+        return json({ error: { message: 'Invalid JSON payload received. Unknown name "thinkingLevel"' } }, 400);
       if (b.generationConfig && b.generationConfig.responseMimeType === 'application/json') {
         const said = b.contents[0].parts[0].text.split('말한 내용: ')[1] || '';
         const out = /우유/.test(said) ? { title: '우유 사기', date: null, time: null, location: null, duration_minutes: null }
@@ -243,6 +246,14 @@ async function main() {
     const r = await api('POST', '/todo/add', { id: 'todo0003', said_at: '2026-12-06T10:52:00Z', text: '우유 사기' });
     assert.strictEqual(r.data.item.in_calendar, false);
     assert.strictEqual(Object.keys(events).length, 2);
+  });
+  await t('제미나이 짧은 판단: 생각 줄이기 설정을 보내고, 거부되면 설정 없이 다시', async () => {
+    const quick = calls.filter(c => c.u.includes(':generateContent') && c.body.includes('responseMimeType'));
+    assert.ok(quick.every(c => JSON.parse(c.body).generationConfig.thinkingConfig.thinkingLevel === 'low'), '첫 요청에 thinkingLevel low');
+    const r = await api('POST', '/todo/add', { id: 'todo0009', said_at: '2026-12-06T10:52:00Z', text: '생각거부 우유 사기' });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    assert.strictEqual(r.data.item.title, '우유 사기');
+    await api('POST', '/todo/delete', { id: 'todo0009' });
   });
   await t('완료 → 캘린더 제목에 ✅, 완료 취소 → 뗌', async () => {
     let r = await api('POST', '/todo/done', { id: 'todo0001', done: true });
