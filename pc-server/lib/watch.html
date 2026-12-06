@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>가상 시계 (Pebble 테스트)</title>
+<style>
+  /* 전체 화면: 폰 크롬에서 보기 좋게 가운데 정렬 */
+  body { margin: 0; font-family: -apple-system, "Noto Sans KR", sans-serif; background: #e9e7e2; color: #222;
+         display: flex; flex-direction: column; align-items: center; }
+  .tabs { display: flex; gap: 8px; margin: 14px 0 10px; }
+  .tabs button { border: 1px solid #999; background: #fff; border-radius: 16px; padding: 6px 16px; font-size: 15px; }
+  .tabs button.on { background: #222; color: #fff; border-color: #222; }
+  /* 시계 몸체: 왼쪽 버튼 1개, 오른쪽 버튼 3개 */
+  .watch { position: relative; width: 300px; height: 330px; background: #2b2b2b; border-radius: 36px;
+           display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
+  .btn { position: absolute; width: 18px; background: #555; border: none; border-radius: 4px; padding: 0; }
+  .btn:active { background: #f60; }
+  #bBack { left: -14px; top: 90px; height: 60px; }
+  #bUp { right: -14px; top: 60px; height: 50px; }
+  #bSel { right: -14px; top: 140px; height: 50px; }
+  #bDown { right: -14px; top: 220px; height: 50px; }
+  /* 시계 화면: 실제 Pebble Time 2와 같은 200x228을 1.2배로 */
+  .screen { width: 200px; height: 228px; background: #fff; overflow: hidden; transform: scale(1.2);
+            font-family: "Noto Sans KR", sans-serif; font-size: 14px; line-height: 1.3; position: relative; }
+  .bar { height: 18px; background: #000; color: #fff; font-size: 12px; padding: 0 6px; display: flex;
+         justify-content: space-between; align-items: center; }
+  .list div { padding: 7px 8px; border-bottom: 1px solid #ddd; }
+  .list div.sel { background: #000; color: #fff; }
+  .list div.done { color: #999; }
+  .list small { display: block; font-size: 11px; opacity: .8; }
+  .center { position: absolute; top: 18px; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; text-align: center; padding: 10px; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: #f60; margin-bottom: 10px; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .scroll { position: absolute; top: 18px; left: 0; right: 0; bottom: 0; overflow: hidden; }
+  .scroll .inner { padding: 4px 6px 30px; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+  .me { color: #666; font-size: 12px; border-bottom: 1px solid #ddd; padding-bottom: 4px; margin-bottom: 4px; }
+  /* 시계 아래: 글자로 묻기, 설정, 기록 */
+  .panel { width: 320px; margin-top: 26px; }
+  .row { display: flex; gap: 6px; margin-bottom: 8px; }
+  .row input { flex: 1; padding: 8px; font-size: 15px; border: 1px solid #aaa; border-radius: 8px; }
+  .row button { white-space: nowrap; padding: 8px 12px; font-size: 14px; border-radius: 8px; border: 1px solid #333; background: #333; color: #fff; }
+  .help { font-size: 12px; color: #555; margin: 4px 0 8px; }
+  #log { font: 11px/1.4 monospace; background: #fff; border-radius: 8px; padding: 8px; height: 150px; overflow-y: auto;
+         white-space: pre-wrap; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<div class="tabs">
+  <button id="tabAi" class="on">AI 앱</button>
+  <button id="tabTodo">할 일 앱</button>
+</div>
+<div class="watch">
+  <button class="btn" id="bBack" aria-label="뒤로"></button>
+  <button class="btn" id="bUp" aria-label="위"></button>
+  <button class="btn" id="bSel" aria-label="선택"></button>
+  <button class="btn" id="bDown" aria-label="아래"></button>
+  <div class="screen" id="screen"></div>
+</div>
+<div class="panel">
+  <div class="row"><input id="textIn" placeholder="말 대신 글자로 (듣는 중일 때)"><button id="sendText">글자로 보내기</button></div>
+  <div class="help">왼쪽 버튼 = 뒤로, 오른쪽 위·아래 = 이동·스크롤, 오른쪽 가운데 = 선택·말하기 끝 (할 일 목록에서 길게 누르면 삭제)</div>
+  <div class="row" id="tokenRow" style="display:none"><input id="tokenIn" placeholder="PC 비밀번호 (config.json의 token)"><button id="saveToken">저장</button></div>
+  <div id="log"></div>
+</div>
+
+<script>
+'use strict';
+// =====================================================================
+// 기본 값: 실제 폰 코드(src/pkjs/index.js)와 같은 이름·순서
+// =====================================================================
+const AI_ITEMS = [ { key: 'claude', name: '클로드' }, { key: 'gemini', name: '제미나이' },
+                   { key: 'pickle', name: '피클' }, { key: 'muse', name: 'Muse' } ];
+const MODELS = { claude: [['sonnet-5.5', 'Sonnet 5.5'], ['opus-5.5', 'Opus 5.5']],
+                 gemini: [['gemini-3.5-flash', '3.5 Flash'], ['gemini-4-hydrogen', '4 Hydrogen']] };
+const END_SILENCE_MS = 1500, NO_SPEECH_MS = 8000, MAX_SEC = 60;   // 말 끝 감지 (실제 앱과 같은 시간)
+const SPEECH_MIN = 900, SILENCE_MAX = 500;                         // 소리 세기 기준 (16비트 평균)
+
+const $ = id => document.getElementById(id);
+const screen = $('screen');
+let app = 'ai';            // 'ai' 또는 'todo'
+let st = {};               // 지금 화면 상태
+let rec = null;            // 녹음 중인 것
+let lastLoc = null;        // 마지막 위치
+
+// ---- 기록 창에 한 줄 남기기 (테스트 결과 확인용) ----
+function log(msg) {
+  const t = new Date().toTimeString().slice(0, 8);
+  $('log').textContent += `[${t}] ${msg}\n`;
+  $('log').scrollTop = 1e9;
+}
+
+// ---- PC 비밀번호: 주소 뒤 #t=... 로 받으면 폰에 저장하고 주소에서는 지움 ----
+function token() { return localStorage.getItem('pebbleToken') || ''; }
+(function readToken() {
+  const m = location.hash.match(/t=([^&]+)/);
+  if (m) { localStorage.setItem('pebbleToken', decodeURIComponent(m[1])); history.replaceState(null, '', location.pathname); }
+  if (!token()) { $('tokenRow').style.display = 'flex'; log('PC 비밀번호를 아래 칸에 넣어 주세요'); }
+})();
+$('saveToken').onclick = () => {
+  localStorage.setItem('pebbleToken', $('tokenIn').value.trim()); $('tokenRow').style.display = 'none'; log('비밀번호 저장함');
+};
+
+// =====================================================================
+// PC 서버 호출 (실제 폰 코드처럼 X-Token 헤더, 3분 기다림)
+// =====================================================================
+async function api(method, path, body) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 180000);
+  const t0 = Date.now();
+  try {
+    const res = await fetch(path, { method, signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', 'X-Token': token() }, body: body ? JSON.stringify(body) : undefined });
+    const data = await res.json().catch(() => ({}));
+    log(`${method} ${path} → ${res.status} (${((Date.now() - t0) / 1000).toFixed(1)}초)`);
+    if (res.status === 401) { $('tokenRow').style.display = 'flex'; throw new Error('PC 비밀번호가 맞지 않습니다'); }
+    if (!res.ok) throw new Error(data.error || ('PC 오류 ' + res.status));
+    return data;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('PC 응답이 너무 늦습니다');
+    if (e instanceof TypeError) throw new Error('PC 연결 안 됨');
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+
+// ---- 위치: GPS로 10초 → 안 되면 대략 위치 5초 (실제 앱과 같은 순서) ----
+function getLocation() {
+  return new Promise(resolve => {
+    if (!navigator.geolocation) return resolve(null);
+    const ok = (p, approx) => { lastLoc = { lat: p.coords.latitude, lon: p.coords.longitude, acc: Math.round(p.coords.accuracy), approx };
+                                log(`위치 잡음 (${approx ? '대략' : 'GPS'}, 오차 ${lastLoc.acc}m)`); resolve(lastLoc); };
+    navigator.geolocation.getCurrentPosition(p => ok(p, false), () => {
+      navigator.geolocation.getCurrentPosition(p => ok(p, true), () => { log('위치 못 잡음'); resolve(null); },
+        { enableHighAccuracy: false, timeout: 5000, maximumAge: 600000 });
+    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 120000 });
+  });
+}
+
+// =====================================================================
+// 녹음: 폰 마이크 → 16kHz 16비트 → WAV (실제 앱은 시계 마이크에서 같은 형식으로 받음)
+// =====================================================================
+async function startRecording(onEnd) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  let spoke = false, lastLoud = Date.now(); const t0 = Date.now();
+  proc.onaudioprocess = ev => {
+    const f = ev.inputBuffer.getChannelData(0);
+    const pcm = new Int16Array(f.length); let sum = 0;
+    for (let i = 0; i < f.length; i++) { const v = Math.max(-1, Math.min(1, f[i])) * 32767; pcm[i] = v; sum += Math.abs(v); }
+    chunks.push(pcm);
+    const level = sum / f.length, now = Date.now();
+    if (level > SPEECH_MIN) { spoke = true; lastLoud = now; } else if (level > SILENCE_MAX) lastLoud = now;
+    // 말한 뒤 1.5초 조용하면 끝, 8초 동안 말이 없으면 취소, 60초면 끝
+    if (spoke && now - lastLoud > END_SILENCE_MS) onEnd('silence');
+    else if (!spoke && now - t0 > NO_SPEECH_MS) onEnd('nospeech');
+    else if (now - t0 > MAX_SEC * 1000) onEnd('max');
+  };
+  src.connect(proc); proc.connect(ctx.destination);
+  return {
+    stop() { proc.disconnect(); src.disconnect(); stream.getTracks().forEach(t => t.stop()); ctx.close();
+             return { wav: makeWav(chunks), sec: (Date.now() - t0) / 1000, spoke }; }
+  };
+}
+// PCM 조각들 → WAV 파일(base64)
+function makeWav(chunks) {
+  const n = chunks.reduce((s, c) => s + c.length, 0);
+  const buf = new DataView(new ArrayBuffer(44 + n * 2));
+  const w = (o, s) => [...s].forEach((ch, i) => buf.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, 'RIFF'); buf.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  buf.setUint32(16, 16, true); buf.setUint16(20, 1, true); buf.setUint16(22, 1, true);
+  buf.setUint32(24, 16000, true); buf.setUint32(28, 32000, true); buf.setUint16(32, 2, true); buf.setUint16(34, 16, true);
+  w(36, 'data'); buf.setUint32(40, n * 2, true);
+  let o = 44; for (const c of chunks) for (let i = 0; i < c.length; i++, o += 2) buf.setInt16(o, c[i], true);
+  let bin = ''; const bytes = new Uint8Array(buf.buffer);
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+// =====================================================================
+// 화면 그리기
+// =====================================================================
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]); }
+function bar(left, right) { return `<div class="bar"><span>${esc(left)}</span><span>${esc(right || '')}</span></div>`; }
+function draw() {
+  let h = '';
+  if (st.view === 'list') {
+    h = bar(st.title, '') + '<div class="list">' + st.items.map((it, i) =>
+      `<div class="${i === st.sel ? 'sel' : ''} ${it.done ? 'done' : ''}">${esc(it.label)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</div>`).join('') + '</div>';
+  } else if (st.view === 'listen') {
+    h = bar(st.title) + `<div class="center"><div class="dot"></div><b>듣는 중</b><br><span style="font-size:12px">말을 마치면 가운데 버튼<br>(1.5초 조용하면 자동)</span></div>`;
+  } else if (st.view === 'wait') {
+    h = bar(st.title) + `<div class="center"><b>${esc(st.text || '생각 중…')}</b><br><span style="font-size:12px">왼쪽 버튼 = 취소</span></div>`;
+  } else if (st.view === 'msg') {
+    h = bar(st.title || '안내') + `<div class="center">${esc(st.text)}</div>`;
+  } else if (st.view === 'answer') {
+    const pages = Math.max(1, Math.ceil(st.height / 188));
+    h = bar(st.title, `${Math.min(pages, Math.floor(st.offset / 188) + 1)}/${pages}`) +
+      `<div class="scroll"><div class="inner" id="ans" style="transform:translateY(-${st.offset}px)">` +
+      `<div class="me">나: ${esc(st.question)}</div>${esc(st.answer)}</div></div>`;
+  }
+  screen.innerHTML = h;
+  if (st.view === 'answer' && !st.height) { st.height = $('ans').scrollHeight; draw(); }
+}
+function show(state) { st = state; draw(); }
+function msg(text, title, back) { show({ view: 'msg', text, title, back }); }
+
+// =====================================================================
+// AI 앱 흐름: 목록 → 모델 → 듣는 중 → 생각 중 → 답
+// =====================================================================
+function aiMenu() {
+  show({ view: 'list', title: 'AI', sel: 0, items: AI_ITEMS.map(a => ({ label: a.name })),
+    onSelect(i) {
+      const a = AI_ITEMS[i];
+      if (!MODELS[a.key]) return msg(`${a.name}는 시계 알림 답장으로 대화합니다 (실험 예정)`, a.name, aiMenu);
+      modelMenu(a);
+    }, back: null });
+}
+function modelMenu(a) {
+  show({ view: 'list', title: a.name, sel: 0, items: MODELS[a.key].map(m => ({ label: m[1] })),
+    onSelect(i) { listen({ ai: a.key, model: MODELS[a.key][i][0], label: `${a.name} ${MODELS[a.key][i][1].replace(/\s*\d+(\.\d+)?\s*/, '')}`, session: null }); },
+    back: aiMenu });
+}
+function sessions() { try { return JSON.parse(localStorage.getItem('watchSessions') || '{}'); } catch (e) { return {}; } }
+
+// 듣기 시작 (AI·할 일 공통). job.send(내용)로 결과를 보냄
+async function startListen(title, job, back) {
+  show({ view: 'listen', title, back, job });
+  const locP = getLocation();
+  try {
+    rec = await startRecording(why => finishListen(why));
+    rec.locP = locP; rec.job = job;
+    log('녹음 시작');
+  } catch (e) {
+    rec = null;
+    log('마이크 사용 불가: ' + e.message);
+    st.text = '마이크 안 됨'; msg('마이크를 쓸 수 없습니다.\n아래 칸에 글자로 입력해 보내세요.', title, back);
+    st.job = job; st.view = 'msg'; st.listenFallback = true;
+  }
+}
+async function finishListen(why, text) {
+  const job = st.job; const r = rec; rec = null;
+  let content;
+  if (r) {
+    const out = r.stop();
+    log(`녹음 끝 (${out.sec.toFixed(1)}초, ${why})`);
+    if (text) content = { text };
+    else if (why === 'nospeech' || !out.spoke) { return msg('말소리가 없어서 취소했습니다', st.title, st.back); }
+    else content = { audio_wav_b64: out.wav };
+  } else if (text) content = { text };
+  else return;
+  job.send(content, r ? await r.locP : lastLoc);
+}
+function listen(ctx) {
+  startListen(ctx.label, { send: (content, loc) => ask(ctx, content, loc) }, () => modelMenu(AI_ITEMS.find(a => a.key === ctx.ai)));
+}
+async function ask(ctx, content, loc) {
+  const id = newId(); let cancelled = false;
+  show({ view: 'wait', title: ctx.label, back: () => { cancelled = true; log('기다리기 취소 (답은 버림)'); aiMenu(); } });
+  const sess = sessions(), skey = ctx.ai + '/' + ctx.model;
+  const session = ctx.session === undefined ? null : (ctx.session || null);
+  try {
+    const r = await api('POST', '/ask', Object.assign({ id, ai: ctx.ai, model: ctx.model, session, location: loc,
+                                                        asked_at: new Date().toISOString() }, content));
+    if (cancelled) return;
+    sess[skey] = r.session; localStorage.setItem('watchSessions', JSON.stringify(sess));
+    log(`답 받음 (${r.answer.length}자), 인식: ${r.transcript}`);
+    show({ view: 'answer', title: ctx.label, question: r.transcript, answer: r.answer, offset: 0, height: 0,
+      onSelect() { listen(Object.assign({}, ctx, { session: r.session })); },   // 이어서 말하기
+      back: aiMenu });
+  } catch (e) {
+    if (cancelled) return;
+    log('오류: ' + e.message);
+    msg(e.message === 'PC 연결 안 됨' ? 'PC 연결 안 됨\n(실제 앱은 연결되면 자동 전송)' : e.message, ctx.label, aiMenu);
+  }
+}
+
+// =====================================================================
+// 할 일 앱 흐름: 목록(맨 위 "+ 말해서 추가") → 듣는 중 → 등록됨
+// =====================================================================
+function whenText(it) {
+  if (!it.date) return '';
+  const d = new Date(it.date + 'T00:00:00'); const w = '일월화수목금토'[d.getDay()];
+  return `${d.getMonth() + 1}/${d.getDate()}(${w})${it.time ? ' ' + it.time : ''}${it.in_calendar ? ' · 캘린더' : ''}`;
+}
+async function todoList(sel) {
+  show({ view: 'wait', title: '할 일', text: '목록 받는 중…', back: null });
+  let items = [];
+  try { items = (await api('GET', '/todo/list')).items || []; }
+  catch (e) { return msg(e.message, '할 일', () => todoList()); }
+  items.sort((a, b) => (a.done - b.done) || String(a.date || '9').localeCompare(String(b.date || '9')) || String(a.time || '').localeCompare(String(b.time || '')));
+  show({ view: 'list', title: '할 일', sel: sel || 0,
+    items: [{ label: '+ 말해서 추가' }].concat(items.map(it => ({ label: (it.done ? '☑ ' : '☐ ') + it.title, sub: whenText(it), done: it.done, it }))),
+    async onSelect(i) {
+      if (i === 0) return startListen('할 일 추가', { send: todoAdd }, () => todoList());
+      const it = st.items[i].it;
+      try { await api('POST', '/todo/done', { id: it.id, done: !it.done }); log(`${it.done ? '완료 취소' : '완료'}: ${it.title}`); }
+      catch (e) { log('오류: ' + e.message); }
+      todoList(i);
+    },
+    onLong(i) {
+      if (i === 0) return;
+      const it = st.items[i].it;
+      show({ view: 'msg', title: '삭제', text: `"${it.title}"\n삭제할까요?\n가운데 = 삭제, 왼쪽 = 취소`, back: () => todoList(i),
+        async onSelect() {
+          try { await api('POST', '/todo/delete', { id: it.id }); log('삭제: ' + it.title); } catch (e) { log('오류: ' + e.message); }
+          todoList();
+        } });
+    }, back: null });
+}
+async function todoAdd(content) {
+  show({ view: 'wait', title: '할 일 추가', text: '등록 중…', back: null });
+  try {
+    const r = await api('POST', '/todo/add', Object.assign({ id: newId(), said_at: new Date().toISOString() }, content));
+    const it = r.item;
+    log(`등록됨: ${it.title} / ${it.date || '날짜 없음'} ${it.time || ''} / 캘린더 ${it.in_calendar ? '올림' : '안 올림'}`);
+    msg(`등록됨\n\n${it.title}\n${whenText(it) || '(날짜 없음)'}`, '할 일');
+    setTimeout(() => { if (st.view === 'msg' && st.text.startsWith('등록됨')) todoList(); }, 3000);
+  } catch (e) { log('오류: ' + e.message); msg(e.message, '할 일', () => todoList()); }
+}
+
+// =====================================================================
+// 버튼
+// =====================================================================
+function press(btn) {
+  if (st.view === 'list') {
+    if (btn === 'up') st.sel = (st.sel + st.items.length - 1) % st.items.length;
+    if (btn === 'down') st.sel = (st.sel + 1) % st.items.length;
+    if (btn === 'sel') return st.onSelect(st.sel);
+    if (btn === 'back' && st.back) return st.back();
+    return draw();
+  }
+  if (st.view === 'listen') {
+    if (btn === 'sel') return finishListen('button');
+    if (btn === 'back') { if (rec) { rec.stop(); rec = null; } log('듣기 취소'); return st.back(); }
+    return;
+  }
+  if (st.view === 'answer') {
+    const max = Math.max(0, st.height - 188);
+    if (btn === 'down') { st.offset = Math.min(max, st.offset + 188); return draw(); }
+    if (btn === 'up') { st.offset = Math.max(0, st.offset - 188); return draw(); }
+    if (btn === 'sel') return st.onSelect();
+    if (btn === 'back') return st.back();
+  }
+  if (st.view === 'msg') {
+    if (btn === 'sel' && st.onSelect) return st.onSelect();
+    if ((btn === 'back' || btn === 'sel') && st.back) return st.back();
+    if (btn === 'back') return app === 'ai' ? aiMenu() : todoList();
+  }
+  if (st.view === 'wait' && btn === 'back' && st.back) return st.back();
+}
+// 가운데 버튼 길게(0.7초) = 할 일 삭제 메뉴
+let longTimer = null, longDone = false;
+$('bSel').addEventListener('pointerdown', () => {
+  longDone = false;
+  longTimer = setTimeout(() => { if (st.view === 'list' && st.onLong) { longDone = true; st.onLong(st.sel); } }, 700);
+});
+$('bSel').addEventListener('pointerup', () => { clearTimeout(longTimer); if (!longDone) press('sel'); });
+$('bBack').onclick = () => press('back');
+$('bUp').onclick = () => press('up');
+$('bDown').onclick = () => press('down');
+// PC 키보드로 시험할 때: ←=뒤로, ↑↓=이동, Enter=선택
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = { ArrowLeft: 'back', ArrowUp: 'up', ArrowDown: 'down', Enter: 'sel' }[e.key];
+  if (k) { e.preventDefault(); press(k); }
+});
+// 글자로 보내기: 듣는 중(또는 마이크가 안 될 때)에 아래 칸의 글자를 질문으로 보냄
+$('sendText').onclick = () => {
+  const text = $('textIn').value.trim();
+  if (!text) return;
+  if (st.view !== 'listen' && !st.listenFallback) return log('먼저 시계에서 AI·모델(또는 "+ 말해서 추가")을 골라 듣는 중 화면으로 가세요');
+  $('textIn').value = '';
+  if (st.listenFallback) { st.listenFallback = false; return st.job.send({ text }, lastLoc); }
+  finishListen('text', text);
+};
+
+// 앱 바꾸기
+$('tabAi').onclick = () => { if (rec) { rec.stop(); rec = null; } app = 'ai'; $('tabAi').className = 'on'; $('tabTodo').className = ''; aiMenu(); };
+$('tabTodo').onclick = () => { if (rec) { rec.stop(); rec = null; } app = 'todo'; $('tabTodo').className = 'on'; $('tabAi').className = ''; todoList(); };
+
+// 시작: PC 서버 상태 확인 후 AI 앱 목록
+fetch('/health').then(r => r.json()).then(h => log(`PC 서버 연결됨 (구글 캘린더 ${h.calendar ? '연결됨' : '안 됨'})`))
+  .catch(() => log('PC 서버에 연결 안 됨'));
+aiMenu();
+</script>
+</body>
+</html>

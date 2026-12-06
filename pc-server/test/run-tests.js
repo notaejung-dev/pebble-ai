@@ -342,6 +342,13 @@ async function main() {
     const out = await runNode(['make-pbw'], { PEBBLE_SERVER_CONFIG: conf });
     assert.ok(out.includes('폰 접속 주소'), out);
   });
+  await t('가상 시계 화면(/watch)은 비밀번호 없이 열리고, 기능은 비밀번호가 있어야 함', async () => {
+    const res = await fetch(`http://127.0.0.1:${PORT}/watch`);
+    const html = await res.text();
+    assert.strictEqual(res.status, 200);
+    assert.ok(html.includes('가상 시계') && !html.includes(cfg.token));
+    assert.strictEqual((await api('GET', '/todo/list', null, 'wrong-token-00000')).status, 401);
+  });
   await t('잘못된 요청 번호(경로 조작 시도) 거절', async () => {
     const r = await api('POST', '/ask', { id: '../../etc', ai: 'claude', text: 'x' });
     assert.strictEqual(r.status, 422);

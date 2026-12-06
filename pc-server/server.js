@@ -3,6 +3,7 @@
 //       node server.js google-login (처음 한 번: 구글 캘린더 연결)
 'use strict';
 const http = require('http');
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { DATA_DIR, readJson, writeJson, safeId, UserError, log } = require('./lib/util');
@@ -143,6 +144,11 @@ const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
   try {
     if (req.method === 'GET' && url === '/health') return send(res, 200, { ok: true, calendar: calendar.isReady() });
+    // 가상 시계 시험 화면 (화면 자체에는 비밀값이 없고, 화면이 부르는 기능은 비밀번호가 있어야 동작)
+    if (req.method === 'GET' && url === '/watch') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(fs.readFileSync(path.join(__dirname, 'lib', 'watch.html')));
+    }
     if (!tokenOk(req)) return send(res, 401, { error: 'PC 비밀번호가 맞지 않습니다' });
 
     if (req.method === 'POST' && url === '/ask') return send(res, 200, await handleAsk(await readBody(req)));
