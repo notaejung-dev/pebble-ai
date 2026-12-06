@@ -33,7 +33,8 @@
       "CHUNK",
       "ERRMSG",
       "COUNT",
-      "ISNEW"
+      "ISNEW",
+      "MODEL"
     ],
     "resources": {
       "media": [

@@ -26,10 +26,22 @@ enum { AI_CLAUDE = 0, AI_GEMINI = 1, AI_MUSE = 2, AI_PICKLE = 3, AI_COUNT = 4 };
 static const char *AI_NAMES[AI_COUNT] = { "클로드", "제미나이", "Muse (실험)", "피클 (실험)" };
 static const char *AI_SHORT[AI_COUNT] = { "클로드", "제미나이", "Muse", "피클" };
 
+// AI별 모델 (첫 번째가 기본). 폰·PC와는 번호(0, 1)로 주고받는다.
+#define MODEL_COUNT 2
+static const char *MODEL_NAMES[2][MODEL_COUNT] = {
+  { "Sonnet 5.5", "Opus 5.5" },        // 클로드
+  { "3.5 Flash", "4 Hydrogen" },       // 제미나이
+};
+static const char *MODEL_SHORT[2][MODEL_COUNT] = {
+  { "Sonnet", "Opus" },
+  { "Flash", "Hydrogen" },
+};
+
 // ---------- 화면(창)과 레이어 ----------
-static Window *s_menu_window, *s_listen_window, *s_wait_window, *s_answer_window, *s_msg_window;
+static Window *s_menu_window, *s_model_window, *s_listen_window, *s_wait_window, *s_answer_window, *s_msg_window;
 static Layer *s_listen_layer;
-static MenuLayer *s_menu_layer;
+static MenuLayer *s_menu_layer, *s_model_menu;
+static StatusBarLayer *s_model_status;
 static StatusBarLayer *s_status_bar;
 static TextLayer *s_wait_dots, *s_wait_title, *s_wait_sub;
 static Layer *s_top_bar;
@@ -40,6 +52,18 @@ static TextLayer *s_msg_icon, *s_msg_text;
 // ---------- 상태 ----------
 static DictationSession *s_dictation;
 static int  s_ai = AI_CLAUDE;          // 지금 대화 중인 AI
+static int  s_model = 0;               // 지금 대화 중인 모델 번호(MODEL_NAMES의 두 번째 칸)
+static char s_ai_label[32];            // "클로드 Opus" 같은 화면 표시용 이름
+
+// 화면 위쪽 등에 쓰는 "AI 이름 + 모델" 글자 만들기
+static const char *ai_label(void) {
+  if (s_ai <= AI_GEMINI) {
+    snprintf(s_ai_label, sizeof(s_ai_label), "%s %s", AI_SHORT[s_ai], MODEL_SHORT[s_ai][s_model]);
+  } else {
+    snprintf(s_ai_label, sizeof(s_ai_label), "%s", AI_SHORT[s_ai]);
+  }
+  return s_ai_label;
+}
 static bool s_new_conv = true;         // true면 새 대화, false면 이전 대화 이어가기
 static int  s_req_id = 0;              // 요청 번호(늦게 온 옛 답을 걸러 내는 용도)
 static bool s_waiting = false;         // 답을 기다리는 중인지
@@ -117,9 +141,73 @@ static void menu_select(MenuLayer *ml, MenuIndex *idx, void *ctx) {
     return;
   }
   s_ai = ai;
-  s_new_conv = true;     // 목록에서 고르면 항상 새 대화
+  window_stack_push(s_model_window, true);   // 다음 단계: 모델 고르기
+}
+
+// =====================================================================
+// 1-1. 모델 선택 화면 (클로드: Sonnet/Opus, 제미나이: Flash/Hydrogen)
+// =====================================================================
+
+static uint16_t model_rows(MenuLayer *ml, uint16_t section, void *ctx) {
+  return MODEL_COUNT;
+}
+
+static void model_draw_row(GContext *ctx, const Layer *cell, MenuIndex *idx, void *data) {
+  menu_cell_basic_draw(ctx, cell, MODEL_NAMES[s_ai][idx->row], NULL, NULL);
+}
+
+// 위쪽 머리글에 어느 AI의 모델인지 표시
+static int16_t model_header_height(MenuLayer *ml, uint16_t section, void *ctx) {
+  return 26;
+}
+static void model_draw_header(GContext *ctx, const Layer *cell, uint16_t section, void *data) {
+  GRect b = layer_get_bounds(cell);
+  graphics_context_set_text_color(ctx, GColorDarkGray);
+  graphics_draw_text(ctx, AI_SHORT[s_ai], fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(MARGIN * 2, 0, b.size.w - MARGIN * 4, 24),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+}
+
+// 가운데 버튼: 모델을 고르고 바로 듣기 시작 (새 대화)
+static void model_select(MenuLayer *ml, MenuIndex *idx, void *ctx) {
+  s_model = idx->row;
+  s_new_conv = true;
   start_listening();
 }
+
+static void model_window_load(Window *window) {
+  Layer *root = window_get_root_layer(window);
+  GRect b = layer_get_bounds(root);
+  s_model_status = status_bar_layer_create();
+  status_bar_layer_set_colors(s_model_status, GColorBlack, GColorWhite);
+  layer_add_child(root, status_bar_layer_get_layer(s_model_status));
+
+  s_model_menu = menu_layer_create(GRect(0, STATUS_BAR_LAYER_HEIGHT, b.size.w, b.size.h - STATUS_BAR_LAYER_HEIGHT));
+  menu_layer_set_callbacks(s_model_menu, NULL, (MenuLayerCallbacks) {
+    .get_num_rows = model_rows,
+    .get_cell_height = menu_row_height,
+    .get_header_height = model_header_height,
+    .draw_header = model_draw_header,
+    .draw_row = model_draw_row,
+    .select_click = model_select,
+  });
+  menu_layer_set_highlight_colors(s_model_menu, GColorBlack, GColorWhite);
+  menu_layer_set_click_config_onto_window(s_model_menu, window);   // 왼쪽 버튼: AI 목록으로
+  layer_add_child(root, menu_layer_get_layer(s_model_menu));
+}
+
+// 들어올 때마다 첫 번째(기본) 모델이 선택되도록
+static void model_window_appear(Window *window) {
+  menu_layer_reload_data(s_model_menu);
+  menu_layer_set_selected_index(s_model_menu, MenuIndex(0, 0), MenuRowAlignCenter, false);
+}
+
+static void model_window_unload(Window *window) {
+  menu_layer_destroy(s_model_menu);
+  status_bar_layer_destroy(s_model_status);
+}
+
+
 
 static void menu_window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
@@ -164,6 +252,7 @@ static void send_question(void) {
   dict_write_int32(out, MESSAGE_KEY_CMD, CMD_ASK);
   dict_write_int32(out, MESSAGE_KEY_REQID, s_req_id);
   dict_write_int32(out, MESSAGE_KEY_AI, s_ai);
+  dict_write_int32(out, MESSAGE_KEY_MODEL, s_model);
   dict_write_int32(out, MESSAGE_KEY_NEWCONV, s_new_conv ? 1 : 0);
   dict_write_cstring(out, MESSAGE_KEY_TEXT, s_question);
   if (app_message_outbox_send() != APP_MSG_OK) {
@@ -175,8 +264,9 @@ static void send_question(void) {
   s_answer_len = 0;
   s_answer[0] = '\0';
 
-  // 이전 답변 화면은 내리고 "생각 중" 화면을 띄운다
+  // 이전 답변 화면·모델 선택 화면은 내리고 "생각 중" 화면을 띄운다 (뒤로 가면 AI 목록)
   remove_if_shown(s_answer_window);
+  remove_if_shown(s_model_window);
   window_stack_push(s_wait_window, true);
 }
 
@@ -245,7 +335,7 @@ static void listen_draw(Layer *layer, GContext *ctx) {
                      GRect(0, top + 46, b.size.w, 30), GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, NULL);
   graphics_context_set_text_color(ctx, GColorDarkGray);
-  graphics_draw_text(ctx, AI_SHORT[s_ai], fonts_get_system_font(FONT_KEY_GOTHIC_18),
+  graphics_draw_text(ctx, ai_label(), fonts_get_system_font(FONT_KEY_GOTHIC_18),
                      GRect(0, top + 76, b.size.w, 24), GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, NULL);
   graphics_draw_text(ctx, "가운데: 끝  ·  왼쪽: 취소", fonts_get_system_font(FONT_KEY_GOTHIC_14),
@@ -275,6 +365,7 @@ static void finish_listening(void) {
   dict_write_int32(out, MESSAGE_KEY_CMD, CMD_LISTEN_END);
   dict_write_int32(out, MESSAGE_KEY_REQID, s_req_id);
   dict_write_int32(out, MESSAGE_KEY_AI, s_ai);
+  dict_write_int32(out, MESSAGE_KEY_MODEL, s_model);
   dict_write_int32(out, MESSAGE_KEY_NEWCONV, s_new_conv ? 1 : 0);
   if (app_message_outbox_send() != APP_MSG_OK) {
     show_message("!", "폰 연결 안 됨");
@@ -286,6 +377,7 @@ static void finish_listening(void) {
   s_answer_len = 0;
   s_answer[0] = '\0';
   remove_if_shown(s_listen_window);
+  remove_if_shown(s_model_window);
   window_stack_push(s_wait_window, true);
 }
 
@@ -405,7 +497,7 @@ static void wait_window_load(Window *window) {
 // 대기 화면 글자는 보일 때마다 갱신 (AI 이름 또는 받은 답 불러오기)
 static void wait_window_appear(Window *window) {
   text_layer_set_text(s_wait_title, s_fetching ? "불러오는 중…" : "생각 중…");
-  text_layer_set_text(s_wait_sub, s_fetching ? "받은 답" : AI_SHORT[s_ai]);
+  text_layer_set_text(s_wait_sub, s_fetching ? "받은 답" : ai_label());
 }
 
 // 왼쪽 버튼으로 대기 화면을 나가면 = 취소. 질문의 답은 나중에 "받은 답"으로 들어온다.
@@ -430,10 +522,10 @@ static void top_bar_draw(Layer *layer, GContext *ctx) {
   graphics_fill_rect(ctx, b, 0, GCornerNone);
   graphics_context_set_text_color(ctx, GColorWhite);
   GFont f = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
-  graphics_draw_text(ctx, AI_SHORT[s_ai], f, GRect(MARGIN, 2, b.size.w / 2, 18),
+  graphics_draw_text(ctx, ai_label(), f, GRect(MARGIN, 2, b.size.w * 2 / 3, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   snprintf(s_page_buf, sizeof(s_page_buf), "%d/%d", s_page, s_pages);
-  graphics_draw_text(ctx, s_page_buf, f, GRect(b.size.w / 2, 2, b.size.w / 2 - MARGIN, 18),
+  graphics_draw_text(ctx, s_page_buf, f, GRect(b.size.w * 2 / 3, 2, b.size.w / 3 - MARGIN, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 }
 
@@ -680,6 +772,8 @@ static void inbox_received(DictionaryIterator *iter, void *ctx) {
     Tuple *t_ai = dict_find(iter, MESSAGE_KEY_AI);
     Tuple *t_q = dict_find(iter, MESSAGE_KEY_TEXT);
     if (t_ai && t_ai->value->int32 >= 0 && t_ai->value->int32 < AI_COUNT) s_ai = t_ai->value->int32;
+    Tuple *t_model = dict_find(iter, MESSAGE_KEY_MODEL);
+    s_model = (t_model && t_model->value->int32 >= 0 && t_model->value->int32 < MODEL_COUNT) ? t_model->value->int32 : 0;
     if (t_q) {
       strncpy(s_question, t_q->value->cstring, sizeof(s_question) - 1);
       s_question[sizeof(s_question) - 1] = '\0';
@@ -728,6 +822,8 @@ static void init(void) {
   }
 
   s_menu_window = make_window((WindowHandlers) { .load = menu_window_load, .unload = menu_window_unload });
+  s_model_window = make_window((WindowHandlers) { .load = model_window_load, .appear = model_window_appear,
+                                                  .unload = model_window_unload });
   s_listen_window = make_window((WindowHandlers) { .load = listen_window_load, .unload = listen_window_unload });
   s_wait_window = make_window((WindowHandlers) { .load = wait_window_load, .appear = wait_window_appear,
                                                  .unload = wait_window_unload });
@@ -745,6 +841,7 @@ static void deinit(void) {
   window_destroy(s_answer_window);
   window_destroy(s_wait_window);
   window_destroy(s_listen_window);
+  window_destroy(s_model_window);
   window_destroy(s_menu_window);
 }
 

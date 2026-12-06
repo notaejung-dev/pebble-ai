@@ -3,10 +3,17 @@
 Pebble Time 2(emery)에서 클로드·제미나이에게 음성으로 묻고 답을 시계 화면에서 스크롤해 읽는 앱.
 
 ## 구조
-시계 마이크 → 폰(Pebble 앱 안 PebbleKit JS) → Tailscale → 집 PC 중계 서버 → Soniox(음성 인식) → 클로드(`claude -p`, Sonnet 5.5) / 제미나이(gemini-3.5-flash API)
+시계 마이크 → 폰(Pebble 앱 안 PebbleKit JS) → Tailscale → 집 PC 중계 서버 → Soniox(음성 인식) → AI
+
+| 시계 메뉴 | 모델 | PC에서 부르는 방법 |
+|---|---|---|
+| 클로드 → Sonnet 5.5 (기본) | sonnet-5.5 | `claude -p` |
+| 클로드 → Opus 5.5 | opus-5.5 | `claude -p` |
+| 제미나이 → 3.5 Flash (기본) | gemini-3.5-flash | 제미나이 API |
+| 제미나이 → 4 Hydrogen | gemini-4-hydrogen | Antigravity CLI `agy -p` |
 
 ## 폴더
-- `src/c/main.c` — 시계 앱: AI 목록, 듣는 중, 생각 중, 답변(스크롤), 안내·오류 화면
+- `src/c/main.c` — 시계 앱: AI 목록, 모델 선택, 듣는 중, 생각 중, 답변(스크롤), 안내·오류 화면
 - `src/pkjs/index.js` — 폰 쪽: 마이크 소리 모으기·말 끝 감지, 위치 첨부, PC로 전송, 끊겼을 때 저장·재전송, "받은 답" 보관함
 - `src/pkjs/config.example.js` — PC 주소·비밀번호 양식. `config.js`로 복사해서 채운다(저장소에는 올리지 않음)
 - `resources/images/menu_icon.png` — 25x25 "AI" 아이콘

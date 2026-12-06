@@ -16,6 +16,14 @@ var STATUS_ERROR = 2;     // 폰 → 시계: 그 밖의 오류
 var STATUS_COUNT = 3;     // 폰 → 시계: 받은 답 개수
 var STATUS_STOP_MIC = 4;  // 폰 → 시계: 말이 끝났으니 마이크를 꺼라 (ERRMSG가 있으면 말소리 없음)
 var AI_KEYS = ['claude', 'gemini'];
+// AI별 모델 이름 (시계의 MODEL_NAMES 순서와 같아야 함). PC 중계 서버는 이 이름으로 모델을 고른다.
+var MODEL_KEYS = [
+  ['sonnet-5.5', 'opus-5.5'],                 // 클로드
+  ['gemini-3.5-flash', 'gemini-4-hydrogen']   // 제미나이
+];
+function modelKey(ai, model) { return (MODEL_KEYS[ai] || [])[model] || (MODEL_KEYS[ai] || [])[0]; }
+// 대화 번호는 AI·모델 조합마다 따로 기억 (모델이 다르면 다른 대화)
+function sessionKey(ai, model) { return AI_KEYS[ai] + '/' + modelKey(ai, model); }
 
 // ---- 크기 제한 ----
 var MAX_CHARS = 4000;            // 이보다 긴 답은 잘라 내고 "(이하 생략)"
@@ -84,14 +92,14 @@ function splitChunks(text) {
 }
 
 // 답을 조각내어 차례로 시계에 보내기. 첫 조각에는 AI 번호와 질문(인식된 글자)도 함께 보낸다.
-function sendAnswer(reqId, aiIdx, question, answer, onDone) {
+function sendAnswer(reqId, aiIdx, modelIdx, question, answer, onDone) {
   if (answer.length > MAX_CHARS) answer = answer.substring(0, MAX_CHARS) + '\n\n(이하 생략)';
   var chunks = splitChunks(answer);
   var total = chunks.length;
 
   function sendOne(idx, retried) {
     var msg = { REQID: reqId, STATUS: STATUS_CHUNK, IDX: idx, TOTAL: total, CHUNK: chunks[idx] };
-    if (idx === 0) { msg.AI = aiIdx; msg.TEXT = (question || '').substring(0, 400); }
+    if (idx === 0) { msg.AI = aiIdx; msg.MODEL = modelIdx || 0; msg.TEXT = (question || '').substring(0, 400); }
     Pebble.sendAppMessage(msg,
       function () { if (idx + 1 < total) sendOne(idx + 1, false); else if (onDone) onDone(true); },
       function () {
@@ -240,7 +248,7 @@ function postToPc(item, done) {
   xhr.onerror = function () { finish('offline'); };
   xhr.ontimeout = function () { finish('timeout'); };
   var body = {
-    id: item.id, ai: AI_KEYS[item.ai], session: item.session,
+    id: item.id, ai: AI_KEYS[item.ai], model: modelKey(item.ai, item.model), session: item.session,
     location: item.location, asked_at: item.askedAt
   };
   if (item.audio) body.audio_wav_b64 = item.audio; else body.text = item.text;
@@ -250,13 +258,13 @@ function postToPc(item, done) {
 // 답을 받았을 때: 대화 번호 저장 → 시계가 기다리는 중이면 바로 보여 주고, 아니면 "받은 답"에 넣음
 function handleAnswer(item, data) {
   var sessions = getSessions();
-  sessions[AI_KEYS[item.ai]] = data.session || null;
+  sessions[sessionKey(item.ai, item.model)] = data.session || null;
   save('sessions', sessions);
   removePending(item.id);
   item.text = data.transcript || item.text || '(음성 질문)';
 
   if (!item.late) {
-    sendAnswer(item.watchReq, item.ai, item.text, data.answer, function (ok) {
+    sendAnswer(item.watchReq, item.ai, item.model, item.text, data.answer, function (ok) {
       if (!ok) addToInbox(item, data.answer);     // 시계로 못 보냈으면 보관
     });
   } else {
@@ -266,7 +274,7 @@ function handleAnswer(item, data) {
 
 function addToInbox(item, answer) {
   var inbox = getInbox();
-  inbox.push({ ai: item.ai, question: item.text || '(음성 질문)', answer: answer, askedAt: item.askedAt });
+  inbox.push({ ai: item.ai, model: item.model || 0, question: item.text || '(음성 질문)', answer: answer, askedAt: item.askedAt });
   save('inbox', inbox);
   sendCount(true);
 }
@@ -387,10 +395,11 @@ function finishRecording(r) {
   if (!AI_KEYS[p.AI]) { sendStatus(p.REQID, STATUS_ERROR, '지원하지 않는 AI'); return; }
   if (r.chunks.length === 0) { sendStatus(p.REQID, STATUS_ERROR, '녹음된 소리가 없습니다'); return; }
   var sessions = getSessions();
+  var model = p.MODEL || 0;
   sendNew({
-    id: newId(), watchReq: p.REQID, ai: p.AI, text: null,
+    id: newId(), watchReq: p.REQID, ai: p.AI, model: model, text: null,
     audio: makeWavBase64(r.chunks, r.rate),
-    session: p.NEWCONV ? null : (sessions[AI_KEYS[p.AI]] || null),
+    session: p.NEWCONV ? null : (sessions[sessionKey(p.AI, model)] || null),
     askedAt: r.startedAt, location: r.location, late: false
   });
 }
@@ -403,9 +412,10 @@ function finishRecording(r) {
 function ask(p) {
   if (!AI_KEYS[p.AI]) { sendStatus(p.REQID, STATUS_ERROR, '지원하지 않는 AI'); return; }
   var sessions = getSessions();
+  var model = p.MODEL || 0;
   var item = {
-    id: newId(), watchReq: p.REQID, ai: p.AI, text: p.TEXT, audio: null,
-    session: p.NEWCONV ? null : (sessions[AI_KEYS[p.AI]] || null),
+    id: newId(), watchReq: p.REQID, ai: p.AI, model: model, text: p.TEXT, audio: null,
+    session: p.NEWCONV ? null : (sessions[sessionKey(p.AI, model)] || null),
     askedAt: new Date().toISOString(), location: null, late: false
   };
   getLocation(function (loc) { item.location = loc; sendNew(item); });
@@ -429,7 +439,7 @@ function fetchInbox(p) {
   var inbox = getInbox();
   if (inbox.length === 0) { sendStatus(p.REQID, STATUS_ERROR, '받은 답이 없습니다'); sendCount(false); return; }
   var first = inbox[0];
-  sendAnswer(p.REQID, first.ai, first.question, first.answer, function (ok) {
+  sendAnswer(p.REQID, first.ai, first.model || 0, first.question, first.answer, function (ok) {
     if (ok) {
       save('inbox', getInbox().slice(1));
       sendCount(false);
