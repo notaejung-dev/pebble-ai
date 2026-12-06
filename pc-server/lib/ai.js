@@ -4,17 +4,24 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { DATA_DIR, readJson, writeJson, safeId, newId, httpJson, UserError, log } = require('./util');
+const { DATA_DIR, readJson, writeJson, safeId, newId, httpJson, findExe, UserError, log } = require('./util');
 const { SYSTEM_PROMPT } = require('./context');
 
 const AI_TIMEOUT_MS = 170000;   // 폰은 3분까지 기다리므로 그보다 조금 짧게
 
 // 프로그램 실행 도우미: 표준 입력으로 글을 넣고, 표준 출력 전체를 돌려줌
-function runProgram(cmd, args, input, cwd) {
+function runProgram(cmd, args, input, cwd, env) {
   return new Promise((resolve, reject) => {
+    cmd = findExe(cmd);   // PATH에 없어도 흔한 설치 폴더에서 찾아봄
     // 윈도우에서 npm으로 설치된 .cmd 파일은 셸을 거쳐야 실행됨
     const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
-    const child = spawn(cmd, args, { cwd, shell: useShell, windowsHide: true });
+    // 셸을 거칠 때는 질문 글이 명령으로 해석되지 않게 위험한 기호를 빼고 따옴표로 감쌈
+    // (셸을 쓸 때는 명령 한 줄로 만들어 넘김: 경로에 빈칸이 있어도 되게 따옴표로 감쌈)
+    const child = useShell
+      ? spawn(['"' + cmd + '"'].concat(args.map(a => '"' + String(a).replace(/["&|<>^%!\r\n]/g, ' ') + '"')).join(' '),
+              { cwd, shell: true, windowsHide: true, env: env ? { ...process.env, ...env } : process.env })
+      : spawn(cmd, args, { cwd, windowsHide: true,
+                                     env: env ? { ...process.env, ...env } : process.env });
     let out = '', err = '';
     const timer = setTimeout(() => { child.kill(); reject(new UserError('AI 응답이 너무 늦습니다')); }, AI_TIMEOUT_MS);
     child.stdout.on('data', d => { out += d; });
@@ -99,17 +106,39 @@ async function askHydrogen(cfg, prompt, session) {
   const turns = readJson(file, { turns: [] }).turns;
   let full = SYSTEM_PROMPT + '\n\n';
   if (turns.length) {
-    full += '[이전 대화]\n' + turns.map(t => `사용자: ${t.q}\n비서: ${t.a}`).join('\n\n') + '\n\n';
+    full += '[이전 대화]\n' + turns.map(t => `사용자: ${t.q.split('[질문]\n').pop()}\n비서: ${t.a.slice(0, 800)}`).join('\n\n') + '\n\n';
   }
   full += prompt;
-  const r = await runProgram(cfg.agy_cmd || 'agy', ['-p', full], null, DATA_DIR);
-  const answer = r.out.trim();
-  if (r.code !== 0 || !answer) {
+  const extra = Array.isArray(cfg.agy_extra_args) ? cfg.agy_extra_args : [];   // 모델 지정 인자가 필요하면 설정에서
+  const r = await runProgram(cfg.agy_cmd || 'agy', extra.concat(['-p', full]), null, DATA_DIR);
+  let answer = r.out.trim();
+  // agy는 화면 없이 실행하면 출력이 비는 경우가 있다고 해서, 비면 agy-headless-bridge(가상 터미널)로 한 번 더
+  if (!answer && cfg.agy_bridge_python) answer = await agyBridge(cfg, full);
+  if (!answer) {
     const why = r.err.trim().split('\n').pop() || `종료 코드 ${r.code}`;
     throw new UserError('Hydrogen 오류: ' + why.slice(0, 80));
   }
   writeJson(file, { turns: turns.concat([{ q: prompt, a: answer }]).slice(-6) });
   return { answer, session: sid };
+}
+
+// agy-headless-bridge(파이썬 패키지)로 agy 실행. PC의 Python에 이미 설치돼 있음 (확인 안 된 방법이라 예비용)
+const BRIDGE_PY = [
+  'import sys',
+  'from agy_headless_bridge import run',
+  'r = run(sys.stdin.read())',
+  'sys.stdout.write(r if isinstance(r, str) else str(r))'
+].join('\n');
+async function agyBridge(cfg, prompt) {
+  try {
+    const r = await runProgram(cfg.agy_bridge_python, ['-c', BRIDGE_PY], prompt, DATA_DIR,
+                               { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' });
+    if (!r.out.trim()) log('agy-headless-bridge도 빈 답:', r.err.trim().split('\n').pop());
+    return r.out.trim();
+  } catch (e) {
+    log('agy-headless-bridge 실행 실패:', e.message);
+    return '';
+  }
 }
 
 // 모델 이름에 따라 알맞은 AI 호출

@@ -59,6 +59,33 @@ async function httpJson(url, opts = {}, timeoutMs = 60000) {
   }
 }
 
+// 프로그램 위치 찾기: PATH → 윈도우에서 흔히 설치되는 폴더 (설치 직후 PATH가 아직 안 바뀐 경우 대비)
+// 이미 경로가 들어 있으면(C:\...\claude.exe) 그대로 씀. 못 찾으면 이름 그대로 돌려줌
+function findExe(name) {
+  if (!name) return name;
+  if (name.includes('/') || name.includes('\\')) return name;
+  const win = process.platform === 'win32';
+  const exts = win ? ['.exe', '.cmd', '.bat', ''] : [''];
+  const home = process.env.USERPROFILE || process.env.HOME || '';
+  const local = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const roaming = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+  const dirs = (process.env.PATH || '').split(win ? ';' : ':').filter(Boolean).concat([
+    path.join(home, '.local', 'bin'),                       // claude 공식 설치 위치
+    path.join(roaming, 'npm'),                              // npm으로 설치한 명령
+    path.join(local, 'agy', 'bin'),                         // agy 공식 설치 위치
+    path.join(local, 'Programs', 'Antigravity', 'bin'),     // agy 설치 후보
+    path.join(home, '.antigravity', 'bin'),
+    path.join(local, 'Programs', 'Python', 'Python313', 'Scripts')
+  ]);
+  for (const d of dirs) {
+    for (const e of exts) {
+      const p = path.join(d, name + e);
+      try { if (fs.statSync(p).isFile()) return p; } catch (err) { /* 없음 */ }
+    }
+  }
+  return name;
+}
+
 // 사용자에게 보여 줄 짧은 오류 문구로 바꾸기
 class UserError extends Error {}
 
@@ -66,4 +93,4 @@ function log(...args) {
   console.log(`[${kst().date} ${kst().sec}]`, ...args);
 }
 
-module.exports = { DATA_DIR, readJson, writeJson, safeId, newId, kst, httpJson, UserError, log };
+module.exports = { DATA_DIR, readJson, writeJson, safeId, newId, kst, httpJson, findExe, UserError, log };

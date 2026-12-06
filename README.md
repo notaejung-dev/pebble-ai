@@ -17,6 +17,7 @@ Pebble Time 2(emery)에서 클로드·제미나이에게 음성으로 묻고 답
 - `src/pkjs/index.js` — 폰 쪽: 마이크 소리 모으기·말 끝 감지, 위치 첨부, PC로 전송, 끊겼을 때 저장·재전송, "받은 답" 보관함
 - `src/pkjs/config.example.js` — PC 주소·비밀번호 양식. `config.js`로 복사해서 채운다(저장소에는 올리지 않음)
 - `resources/images/menu_icon.png` — 25x25 "AI" 아이콘
+- `pc-server/` — 집 PC 서버 (Node.js, 추가 패키지 없음). "AI" 앱과 [할 일 앱](https://github.com/notaejung-dev/pebble-todo)이 함께 씀. 윈도우 설치는 `pc-server/설치.bat`, 자세한 내용은 [`pc-server/설치안내.md`](pc-server/설치안내.md)
 
 ## 빌드
 ```
@@ -25,6 +26,7 @@ pebble build
 pebble install --emulator emery
 ```
 `package.json`의 Internet 권한 도메인도 PC 주소와 같게 맞춘다.
+직접 빌드하지 않아도 된다: GitHub Actions가 만든 공용 `.pbw`(ci-shots 브랜치)에 PC의 `앱만들기.bat`이 내 PC 주소·비밀번호를 넣어 준다.
 
 ## 버튼
 - 왼쪽: 뒤로·취소 / 오른쪽 위·아래: 이동·스크롤 / 오른쪽 가운데: 선택·말하기 끝·이어서 말하기

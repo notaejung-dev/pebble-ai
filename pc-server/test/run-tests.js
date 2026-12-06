@@ -30,6 +30,12 @@ const fake = http.createServer((req, res) => {
     // 제미나이
     if (u.includes(':generateContent')) {
       const b = JSON.parse(body);
+      const first = b.contents[0].parts[0].text;
+      if (first.includes('장소판단질문: ')) {          // 장소 검색이 필요한 질문인지 판단
+        const q = first.split('장소판단질문: ')[1];
+        const out = /맛집/.test(q) ? { search: true, query: '맛집' } : { search: false, query: '' };
+        return json({ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(out) }] } }] });
+      }
       if (b.generationConfig && b.generationConfig.responseMimeType === 'application/json') {
         const said = b.contents[0].parts[0].text.split('말한 내용: ')[1] || '';
         const out = /우유/.test(said) ? { title: '우유 사기', date: null, time: null, location: null, duration_minutes: null }
@@ -49,7 +55,18 @@ const fake = http.createServer((req, res) => {
       if (req.method === 'DELETE') { if (!events[id]) return json({ error: { message: 'Gone' } }, 410); delete events[id]; res.writeHead(204); return res.end(); }
     }
     // 주소 찾기
-    if (u.startsWith('/reverse')) return json({ display_name: '송정동, 구미시, 경상북도, 39153, 대한민국' });
+    if (u.startsWith('/reverse')) return json({ display_name: '송정동, 구미시, 경상북도, 39153, 대한민국',
+                                                 address: { city: '구미시', quarter: '송정동' } });
+    // 네이버 지역 검색 (가까운 곳이 뒤에 오게 줌 → 서버가 거리순으로 정렬해야 함)
+    if (u.startsWith('/v1/search/local.json')) return json({ items: [
+      { title: '<b>먼</b>국밥', category: '한식', roadAddress: '구미시 먼길 1', telephone: '054-000-0001', mapx: '1283546000', mapy: '361295000' },
+      { title: '<b>가까운</b>식당', category: '한식', roadAddress: '구미시 송정대로 2', telephone: '', mapx: '1283450000', mapy: '361198000' }] });
+    // 구글 Places (외국)
+    if (u === '/v1/places:searchText') return json({ places: [
+      { displayName: { text: 'Joe Pizza' }, primaryTypeDisplayName: { text: '피자' }, formattedAddress: 'New York', rating: 4.5,
+        location: { latitude: 40.7306, longitude: -73.9896 } }] });
+    // 공용 시계 앱 파일
+    if (u.startsWith('/pbw/')) { res.writeHead(200); return res.end(PBW); }
     json({ error: 'unknown ' + u }, 404);
   });
 });
@@ -79,7 +96,18 @@ const cfg = {
   log_dir: LOGDIR, geocode_base: `http://127.0.0.1:${FAKE}`, google_client_id: 'c', google_client_secret: 's',
   google_oauth_base: `http://127.0.0.1:${FAKE}/oauth`, calendar_base: `http://127.0.0.1:${FAKE}/cal`, calendar_id: 'primary'
 };
+cfg.naver_client_id = 'nid'; cfg.naver_client_secret = 'nsec'; cfg.naver_base = `http://127.0.0.1:${FAKE}`;
+cfg.google_maps_api_key = 'gmk'; cfg.places_base = `http://127.0.0.1:${FAKE}`;
 fs.writeFileSync(path.join(TMP, 'config.json'), JSON.stringify(cfg));
+
+// 공용 시계 앱 파일 흉내 (실제 .pbw와 같은 자리 표시 글자)
+const tools = require('../lib/tools');
+const BIN = require('crypto').randomBytes(5000);
+const PBW = tools.writeZip([
+  { name: 'appinfo.json', time: 0, date: 0x5986, data: Buffer.from('{"capabilities":["location"],"usesPermissions":[{"name":"Internet","parameters":{"domains":["YOUR-PC.YOUR-TAILNET.ts.net"]}}]}') },
+  { name: 'pebble-js-app.js', time: 0, date: 0x5986, data: Buffer.from("var C = {\n  SERVER_URL: 'https://YOUR-PC.YOUR-TAILNET.ts.net',\n  TOKEN: 'CHANGE-ME',\n};") },
+  { name: 'emery/pebble-app.bin', time: 0, date: 0x5986, data: BIN }
+]);
 
 // 서버의 data 폴더를 임시로 비워 두고 시작 (원래 것은 옆으로 치움)
 const DATA = path.join(ROOT, 'data');
@@ -93,6 +121,17 @@ async function api(method, url, body, token = cfg.token) {
     method, headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: body ? JSON.stringify(body) : undefined
   });
   return { status: res.status, data: await res.json() };
+}
+
+// 서버 명령 실행해서 화면 출력 받기 (setup, make-pbw 등)
+function runNode(args, env) {
+  return new Promise(resolve => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'server.js'), ...args], { env: { ...process.env, ...env } });
+    let out = '';
+    p.stdout.on('data', d => { out += d; });
+    p.stderr.on('data', d => { out += d; });
+    p.on('close', () => resolve(out));
+  });
 }
 
 function wav(seconds) {   // 가짜 녹음 (16kHz 16비트 무음 + 머리말)
@@ -229,6 +268,79 @@ async function main() {
     delete events.ev2;
     const r = await api('POST', '/todo/delete', { id: 'todo0002' });
     assert.strictEqual(r.data.ok, true);
+  });
+  await t('한국에서 "근처 맛집" → 네이버 검색 결과(가까운 순, 거리)를 AI에 넘김', async () => {
+    const r = await api('POST', '/ask', { id: 'ask00008', ai: 'claude', model: 'sonnet-5.5', text: '여기 근처 맛집 추천해줘', location: loc });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    const last = JSON.parse(fs.readFileSync(path.join(TMP, 'claude-args.log'), 'utf8').trim().split('\n').pop());
+    const block = last.input.split('[네이버 지역 검색 결과')[1] || '';
+    assert.ok(block, '네이버 결과 없음: ' + last.input);
+    assert.ok(block.indexOf('가까운식당') < block.indexOf('먼국밥'), '거리순 정렬');
+    assert.ok(/가까운식당 \(한식\) 약 \d+m/.test(block), '거리 표시');
+    const nq = calls.filter(c => c.u.startsWith('/v1/search/local.json')).map(c => decodeURIComponent(c.u.split('query=')[1].split('&')[0].replace(/\+/g, ' ')));
+    assert.deepStrictEqual(nq, ['구미시 송정동 맛집', '구미시 맛집']);
+  });
+  await t('장소 질문이 아니면 지도 검색 안 함', async () => {
+    const before = calls.filter(c => c.u.startsWith('/v1/search/local.json')).length;
+    await api('POST', '/ask', { id: 'ask00009', ai: 'claude', model: 'sonnet-5.5', text: '오늘 날씨 어때', location: loc });
+    const last = JSON.parse(fs.readFileSync(path.join(TMP, 'claude-args.log'), 'utf8').trim().split('\n').pop());
+    assert.ok(!last.input.includes('검색 결과'));
+    assert.strictEqual(calls.filter(c => c.u.startsWith('/v1/search/local.json')).length, before);
+  });
+  await t('외국에서 "근처 맛집" → 구글 지도 결과', async () => {
+    await api('POST', '/ask', { id: 'ask00010', ai: 'claude', model: 'sonnet-5.5', text: '근처 맛집', location: { lat: 40.7308, lon: -73.9973, acc: 10 } });
+    const last = JSON.parse(fs.readFileSync(path.join(TMP, 'claude-args.log'), 'utf8').trim().split('\n').pop());
+    assert.ok(last.input.includes('[구글 지도 결과') && last.input.includes('Joe Pizza (피자)') && last.input.includes('평점 4.5'), last.input);
+  });
+  await t('설치: 기존 Python 서버 설정 가져오기 (키는 화면에 안 보임)', async () => {
+    const relay = path.join(TMP, 'pebble-relay');
+    fs.mkdirSync(relay);
+    fs.writeFileSync(path.join(relay, 'config.json'), '\uFEFF' + JSON.stringify({ TOKEN: 'old-token-abcdefghijk', SONIOX_API_KEY: 'sx-secret-1',
+      GEMINI_API_KEY: '', NAVER_CLIENT_ID: 'nv-id-1', NAVER_CLIENT_SECRET: 'nv-sec-1', SONIOX_TERMS: ['인동'], LOG_DIR: '~/내 드라이브/Pebble AI 기록' }));
+    const conf = path.join(TMP, 'setup-config.json');
+    const out = await runNode(['setup', relay], { PEBBLE_SERVER_CONFIG: conf });
+    const c = JSON.parse(fs.readFileSync(conf, 'utf8'));
+    assert.strictEqual(c.token, 'old-token-abcdefghijk');
+    assert.strictEqual(c.soniox_api_key, 'sx-secret-1');
+    assert.strictEqual(c.naver_client_secret, 'nv-sec-1');
+    assert.strictEqual(c.gemini_api_key, '');
+    assert.ok(c.soniox_terms.includes('인동') && c.soniox_terms.includes('경북사무기'));
+    const home = process.env.USERPROFILE || process.env.HOME;
+    assert.strictEqual(c.log_dir, path.join(home, '내 드라이브', 'Pebble AI 기록'));
+    assert.ok(!/sx-secret|nv-sec|old-token/.test(out), '키가 화면에 나옴: ' + out);
+    assert.ok(out.includes('Soniox(음성인식): 있음') && out.includes('제미나이: 없음'), out);
+    // 다시 실행해도 이미 있는 값은 그대로
+    fs.writeFileSync(conf, JSON.stringify({ ...c, token: 'mine-token-1234567' }));
+    await runNode(['setup', relay], { PEBBLE_SERVER_CONFIG: conf });
+    assert.strictEqual(JSON.parse(fs.readFileSync(conf, 'utf8')).token, 'mine-token-1234567');
+  });
+  await t('설치: 기존 설정이 없으면 비밀번호 새로 만듦', async () => {
+    const conf = path.join(TMP, 'setup2.json');
+    await runNode(['setup', path.join(TMP, 'none')], { PEBBLE_SERVER_CONFIG: conf });
+    assert.ok(JSON.parse(fs.readFileSync(conf, 'utf8')).token.length >= 24);
+  });
+  await t('앱 파일 만들기: 주소·비밀번호 채움, 시계 프로그램은 그대로', async () => {
+    const conf = path.join(TMP, 'pbw-config.json');
+    const outDir = path.join(TMP, 'apps');
+    fs.writeFileSync(conf, JSON.stringify({ token: 'tok-ABC_123-xyz', public_url: 'https://kboa-br.tail1234.ts.net',
+      pbw_base: `http://127.0.0.1:${FAKE}/pbw`, pbw_out: outDir, log_dir: path.join(TMP, 'logs') }));
+    let out = await runNode(['set-url', 'https://kboa-br.tail1234.ts.net/'], { PEBBLE_SERVER_CONFIG: conf });
+    assert.ok(out.includes('https://kboa-br.tail1234.ts.net'), out);
+    out = await runNode(['make-pbw'], { PEBBLE_SERVER_CONFIG: conf });
+    for (const name of ['pebble-ai.pbw', 'pebble-todo.pbw']) {
+      const entries = tools.readZip(fs.readFileSync(path.join(outDir, name)));
+      const get = n => entries.find(e => e.name === n).data;
+      assert.ok(get('pebble-js-app.js').toString().includes("SERVER_URL: 'https://kboa-br.tail1234.ts.net'"));
+      assert.ok(get('pebble-js-app.js').toString().includes("TOKEN: 'tok-ABC_123-xyz'"));
+      assert.ok(get('appinfo.json').toString().includes('"kboa-br.tail1234.ts.net"'));
+      assert.ok(get('emery/pebble-app.bin').equals(BIN), '시계 프로그램이 바뀜');
+    }
+  });
+  await t('앱 파일 만들기: 주소가 없으면 안내', async () => {
+    const conf = path.join(TMP, 'pbw2.json');
+    fs.writeFileSync(conf, JSON.stringify({ token: 'tok-ABC_123-xyz' }));
+    const out = await runNode(['make-pbw'], { PEBBLE_SERVER_CONFIG: conf });
+    assert.ok(out.includes('폰 접속 주소'), out);
   });
   await t('잘못된 요청 번호(경로 조작 시도) 거절', async () => {
     const r = await api('POST', '/ask', { id: '../../etc', ai: 'claude', text: 'x' });

@@ -12,9 +12,31 @@ const { contextText, reverseGeocode } = require('./lib/context');
 const history = require('./lib/history');
 const todo = require('./lib/todo');
 const calendar = require('./lib/calendar');
+const { placeContext } = require('./lib/places');
+const tools = require('./lib/tools');
 
 // ---- 설정 읽기 ----
 const CONFIG_FILE = process.env.PEBBLE_SERVER_CONFIG || path.join(__dirname, 'config.json');
+
+// ---- 설치 도우미 명령 (설치.bat·앱만들기.bat이 부름) ----
+const command = process.argv[2];
+if (command === 'setup') {
+  const r = tools.setup(CONFIG_FILE, process.argv[3]);
+  r.report.forEach(line => console.log('  ' + line));
+  return;
+}
+if (command === 'set-url') {
+  try { console.log('  폰 접속 주소 저장: ' + tools.setUrl(CONFIG_FILE, process.argv[3])); }
+  catch (e) { console.log('  ' + e.message); process.exitCode = 1; }
+  return;
+}
+if (command === 'make-pbw') {
+  tools.makePbw(readJson(CONFIG_FILE, {}))
+    .then(r => { console.log('  만든 파일:\n    ' + r.made.join('\n    ')); if (r.driveOut) console.log('  구글 드라이브에도 복사: ' + r.driveOut); })
+    .catch(e => { console.log('  실패: ' + e.message); process.exitCode = 1; });
+  return;
+}
+
 const cfg = readJson(CONFIG_FILE, null);
 if (!cfg) {
   console.log('config.json이 없습니다. config.example.json을 config.json으로 복사해서 채워 주세요.');
@@ -95,7 +117,9 @@ async function handleAsk(body) {
   return once('ask', body.id, async () => {
     const q = await questionText(body);
     const ctx = await contextText(cfg, body.location, body.asked_at);
-    const prompt = `${ctx}\n\n[질문]\n${q.text}`;
+    // 주변 장소를 묻는 질문이면 네이버(한국)·구글(외국) 검색 결과를 함께 넘김
+    const places = await placeContext(cfg, q.text, body.location);
+    const prompt = `${ctx}${places ? '\n\n' + places : ''}\n\n[질문]\n${q.text}`;
     const model = body.model || (body.ai === 'gemini' ? 'gemini-3.5-flash' : 'sonnet-5.5');
     const r = await ai.ask(cfg, body.ai, model, prompt, body.session || null);
     const address = body.location ? await reverseGeocode(cfg, body.location.lat, body.location.lon) : null;

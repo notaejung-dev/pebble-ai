@@ -6,3 +6,7 @@ node_modules/
 # PC 중계 서버: 키가 들어가는 설정과 실행 중 생기는 데이터
 pc-server/config.json
 pc-server/data/
+pc-server/google_client.json
+pc-server/앱파일/
+pc-server/install_log.txt
+pc-server/restart_log.txt

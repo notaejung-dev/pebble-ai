@@ -12,17 +12,28 @@ const LOGIN_PORT = 53682;
 function oauthBase(cfg) { return cfg.google_oauth_base || 'https://oauth2.googleapis.com'; }
 function apiBase(cfg) { return cfg.calendar_base || 'https://www.googleapis.com/calendar/v3'; }
 
+// 구글 앱 정보(클라이언트 ID·비밀값): config.json에 있으면 그것, 없으면 서버 폴더의 google_client.json
+// (구글 클라우드 콘솔에서 "데스크톱 앱" OAuth 클라이언트를 만들고 받은 JSON 파일을 그대로 두면 됨)
+const CLIENT_FILE = path.join(__dirname, '..', 'google_client.json');
+function client(cfg) {
+  if (cfg.google_client_id && cfg.google_client_secret) return { id: cfg.google_client_id, secret: cfg.google_client_secret };
+  const f = readJson(CLIENT_FILE, {});
+  const c = f.installed || f.web || {};
+  return { id: c.client_id || '', secret: c.client_secret || '' };
+}
+
 function isReady() { return !!readJson(TOKEN_FILE, {}).refresh_token; }
 
 // 처음 한 번: 브라우저로 구글 로그인 → 받은 코드로 토큰 저장 (명령: node server.js google-login)
 function login(cfg) {
-  if (!cfg.google_client_id || !cfg.google_client_secret) {
-    console.log('config.json에 google_client_id, google_client_secret를 먼저 넣어 주세요.');
+  const c = client(cfg);
+  if (!c.id || !c.secret) {
+    console.log('구글 앱 정보가 없습니다. 구글 클라우드에서 받은 OAuth 파일을 이 폴더에 google_client.json 이름으로 넣어 주세요.');
     process.exit(1);
   }
   const redirect = `http://127.0.0.1:${LOGIN_PORT}`;
   const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
-    client_id: cfg.google_client_id, redirect_uri: redirect, response_type: 'code',
+    client_id: c.id, redirect_uri: redirect, response_type: 'code',
     scope: SCOPE, access_type: 'offline', prompt: 'consent'
   });
   const srv = http.createServer(async (req, res) => {
@@ -31,7 +42,7 @@ function login(cfg) {
     try {
       const tok = await httpJson(oauthBase(cfg) + '/token', {
         method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ code, client_id: cfg.google_client_id, client_secret: cfg.google_client_secret,
+        body: new URLSearchParams({ code, client_id: c.id, client_secret: c.secret,
           redirect_uri: redirect, grant_type: 'authorization_code' })
       });
       writeJson(TOKEN_FILE, { refresh_token: tok.refresh_token, access_token: tok.access_token,
@@ -56,9 +67,10 @@ async function accessToken(cfg) {
   const t = readJson(TOKEN_FILE, {});
   if (!t.refresh_token) throw new UserError('PC에서 구글 캘린더 로그인이 필요합니다');
   if (t.access_token && t.expires_at > Date.now()) return t.access_token;
+  const c = client(cfg);
   const tok = await httpJson(oauthBase(cfg) + '/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: cfg.google_client_id, client_secret: cfg.google_client_secret,
+    body: new URLSearchParams({ client_id: c.id, client_secret: c.secret,
       refresh_token: t.refresh_token, grant_type: 'refresh_token' })
   }).catch(e => { throw new UserError('구글 로그인 갱신 실패: ' + e.message.slice(0, 60)); });
   t.access_token = tok.access_token;

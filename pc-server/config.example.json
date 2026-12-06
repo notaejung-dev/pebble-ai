@@ -1,8 +1,9 @@
 {
-  "_설명": "이 파일을 config.json으로 복사해서 값을 채운다. config.json은 GitHub에 올리지 않는다.",
+  "_설명": "설치.bat이 이 파일을 바탕으로 config.json을 만든다 (빈 칸은 직접 채움). config.json은 GitHub에 올리지 않는다.",
 
   "port": 8787,
-  "token": "폰 config.js의 TOKEN과 같은 긴 비밀번호",
+  "token": "",
+  "public_url": "",
 
   "soniox_api_key": "",
   "soniox_model": "stt-async-v6",
@@ -11,10 +12,16 @@
   "gemini_api_key": "",
   "gemini_model": "gemini-3.5-flash",
 
+  "naver_client_id": "",
+  "naver_client_secret": "",
+  "google_maps_api_key": "",
+
   "claude_cmd": "claude",
   "agy_cmd": "agy",
+  "agy_extra_args": [],
+  "agy_bridge_python": "",
 
-  "log_dir": "C:\\Users\\사용자이름\\내 드라이브\\Pebble AI 기록",
+  "log_dir": "",
 
   "reverse_geocode": true,
 
